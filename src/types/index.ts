@@ -20,6 +20,11 @@ export interface Schedule {
   generated_at?: string;
   schedule_type?: string;
   is_merged?: boolean; // true when this schedule was built by combining others
+  // CUH/PMH only: whether the schedule holds junior call days / senior call weeks.
+  // A Junior-only and a Senior-only schedule for the same dates don't overlap in any
+  // sense that matters, so the publish-overlap warning compares these.
+  has_junior?: boolean;
+  has_senior?: boolean;
 }
 
 /** One source period folded into a combined schedule. */

@@ -12,14 +12,18 @@ export async function GET() {
   const { rows } = isResident
     ? await sql`
         SELECT id, block_id, name, start_date, end_date, published, generated_at, schedule_type,
-               (data::jsonb ->> 'mergedFrom') IS NOT NULL AS is_merged
+               (data::jsonb ->> 'mergedFrom') IS NOT NULL AS is_merged,
+               COALESCE(data::jsonb -> 'juniorDays', '[]'::jsonb) <> '[]'::jsonb AS has_junior,
+               COALESCE(data::jsonb -> 'seniorWeeks', '[]'::jsonb) <> '[]'::jsonb AS has_senior
         FROM schedules
         WHERE published = TRUE
         ORDER BY start_date ASC, generated_at DESC
       `
     : await sql`
         SELECT id, block_id, name, start_date, end_date, published, generated_at, schedule_type,
-               (data::jsonb ->> 'mergedFrom') IS NOT NULL AS is_merged
+               (data::jsonb ->> 'mergedFrom') IS NOT NULL AS is_merged,
+               COALESCE(data::jsonb -> 'juniorDays', '[]'::jsonb) <> '[]'::jsonb AS has_junior,
+               COALESCE(data::jsonb -> 'seniorWeeks', '[]'::jsonb) <> '[]'::jsonb AS has_senior
         FROM schedules
         ORDER BY start_date ASC, generated_at DESC
       `;

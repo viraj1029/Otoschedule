@@ -121,6 +121,10 @@ export default function ScheduleView({
   // Which period the chief's usage tab is showing: 'ytd' or a specific schedule id.
   const [usagePeriodId, setUsagePeriodId] = useState<string>('ytd');
 
+  // Set when publishing would leave overlapping published schedules; drives the modal.
+  const [publishConflicts, setPublishConflicts] = useState<Schedule[] | null>(null);
+  const [publishBusy, setPublishBusy] = useState(false);
+
   interface MyStatsData {
     residentId: string;
     academicYearStart: string;
@@ -214,16 +218,67 @@ export default function ScheduleView({
     );
   }
 
+  // Other published schedules that would be counted alongside this one if it were
+  // published. The Usage tab, the generator's carry-in and residents' stats all sum
+  // every published schedule of a type, so two published versions of the same period
+  // count those call days twice. Combined schedules are skipped on both sides: the
+  // stats already exclude them, so they can't double anything.
+  function overlappingPublished(scheduleId: string | null | undefined): Schedule[] {
+    const cur = schedules.find((s) => s.id === scheduleId);
+    if (!cur || cur.is_merged || !cur.start_date || !cur.end_date) return [];
+    const type = cur.schedule_type ?? 'cuh_pmh';
+    return schedules.filter((o) => {
+      if (o.id === cur.id || !o.published || o.is_merged) return false;
+      if ((o.schedule_type ?? 'cuh_pmh') !== type) return false;
+      if (!o.start_date || !o.end_date) return false;
+      if (o.end_date < cur.start_date || o.start_date > cur.end_date) return false;
+      if (type === 'cuh_pmh') {
+        // A Junior-only and a Senior-only schedule for the same dates are a normal pair.
+        // Missing flags are treated as "has both", so an unknown shape still warns.
+        const jr = (cur.has_junior ?? true) && (o.has_junior ?? true);
+        const sr = (cur.has_senior ?? true) && (o.has_senior ?? true);
+        return jr || sr;
+      }
+      return true;
+    });
+  }
+
+  function currentScheduleId() {
+    return (schedule as AnyScheduleData & { _scheduleId?: string })?._scheduleId ?? activeScheduleId;
+  }
+
   async function togglePublish() {
     const next = !published;
-    setPublished(next);
-    const scheduleId = (schedule as AnyScheduleData & { _scheduleId?: string })?._scheduleId ?? activeScheduleId;
-    await api('/block/publish', 'POST', { published: next, scheduleId });
+    if (next) {
+      const conflicts = overlappingPublished(currentScheduleId());
+      if (conflicts.length > 0) { setPublishConflicts(conflicts); return; }
+    }
+    await applyPublish(next, []);
+  }
+
+  async function applyPublish(next: boolean, unpublishIds: string[]) {
+    const scheduleId = currentScheduleId();
+    setPublishBusy(true);
+    try {
+      for (const id of unpublishIds) {
+        await api('/block/publish', 'POST', { published: false, scheduleId: id });
+      }
+      setPublished(next);
+      await api('/block/publish', 'POST', { published: next, scheduleId });
+    } finally {
+      setPublishBusy(false);
+      setPublishConflicts(null);
+    }
     refreshEquity();
     if (block) onBlockChanged({ ...block, published: next });
     if (schedule) onScheduleChanged({ ...schedule, published: next });
     onScheduleListChanged?.();
-    showToast(next ? 'Schedule published — residents can now view it' : 'Schedule unpublished');
+    showToast(
+      !next ? 'Schedule unpublished'
+      : unpublishIds.length > 0
+        ? `Schedule published — ${unpublishIds.length} overlapping schedule${unpublishIds.length > 1 ? 's' : ''} unpublished`
+        : 'Schedule published — residents can now view it',
+    );
   }
 
   function fmtDate(s: string) {
@@ -3172,6 +3227,43 @@ export default function ScheduleView({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Publish-overlap warning */}
+      {publishConflicts && (
+        <div className="modal-bg open">
+          <div className="modal">
+            <div className="mh">
+              <div>
+                <div className="mt">⚠️ Overlapping published schedule{publishConflicts.length > 1 ? 's' : ''}</div>
+                <div className="ms">These dates are already covered by a published schedule</div>
+              </div>
+              <button className="mx" disabled={publishBusy} onClick={() => setPublishConflicts(null)}>✕</button>
+            </div>
+            <div className="mb">
+              <div style={{ fontSize: 13, marginBottom: 10 }}>
+                Publishing this schedule while {publishConflicts.length > 1 ? 'these remain' : 'this remains'} published
+                will count the overlapping call days twice: in the Usage tab, residents&apos; stats, and the
+                hours the generator balances the next block against.
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {publishConflicts.map((s) => (
+                  <div key={s.id} style={{ padding: '8px 12px', background: 'var(--s2)', border: '1px solid var(--border)', borderRadius: 'var(--r)' }}>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>{s.name}</div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)' }}>{fmtShort(s.start_date)} → {fmtShort(s.end_date)}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="mf">
+              <button className="btn bgh" disabled={publishBusy} onClick={() => setPublishConflicts(null)}>Cancel</button>
+              <button className="btn bgh" disabled={publishBusy} onClick={() => applyPublish(true, [])}>Publish anyway</button>
+              <button className="btn bg" disabled={publishBusy} onClick={() => applyPublish(true, publishConflicts.map((s) => s.id))}>
+                {publishBusy ? 'Publishing…' : `Unpublish ${publishConflicts.length > 1 ? 'them' : 'it'} & publish`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
